@@ -150,7 +150,7 @@
           sep++;
           run = 0;
           grouped = true;
-          if (/\s/.test(c) && c !== ' ' && c !== '\t' && c !== ' ') breaks++;
+          if (/[\n\r\v\f\u2028\u2029\u0085]/.test(c)) breaks++;   // spaces of any width are not wraps
           if (breaks > 1) break;   // an IBAN wraps once at most; a table column wraps at every cell
         } else {
           break;
@@ -534,11 +534,12 @@
       // Money amount with a euro marker before or after: "€ 12.500,00", "EUR 1,000.00",
       // "1.234 €", "100 euro". Italian and English grouping are both accepted, so the
       // whole figure is covered whichever convention the document uses. A plain space
-      // is not a thousands separator (only the no-break and thin spaces are): with it the
+      // is not a thousands separator (only the no-break, narrow no-break and thin spaces
+      // are, U+00A0, U+202F, U+2009): with it the
       // amount took the first digits of the number that follows ("€ 50 335 123 4567"),
       // and a long run of "123 " made the suffix form quadratic. The lookbehind keeps the
       // suffix form from starting inside a figure grouped with no-break or thin spaces.
-      regex: /(?:€|\bEUR\b|\beuro\b)[  ]?\d+(?:[.,  ]\d{3})*(?:[.,]\d{1,2})?(?!\d)|(?<![\d.,]|\d[  ])\d+(?:[.,  ]\d{3})*(?:[.,]\d{1,2})?[  ]?(?:€|EUR\b|euros?\b)/gi,
+      regex: /(?:€|\bEUR\b|\beuro\b)[    ]?\d+(?:[.,   ]\d{3})*(?:[.,]\d{1,2})?(?!\d)|(?<![\d.,]|\d[   ])\d+(?:[.,   ]\d{3})*(?:[.,]\d{1,2})?[    ]?(?:€|EUR\b|euros?\b)/gi,
       color: '#7d6608'
     },
     {
@@ -614,6 +615,11 @@
   }
 
   function findAllMatches(text) {
+    return resolveMatches(collectMatches(text), text);
+  }
+
+  // Every candidate of every pattern, before the overlaps are resolved.
+  function collectMatches(text) {
     const matches = [];
     for (const pattern of PII_PATTERNS) {
       if (pattern.scan) {
@@ -636,6 +642,10 @@
         matches.push({ start: m.index, end: m.index + m[0].length, value: m[0], type: pattern.type, rank: rank });
       }
     }
+    return matches;
+  }
+
+  function resolveMatches(matches, text) {
     // Sort by start position ascending; ties resolved by preferring the longer (earlier-ending) match.
     // On an identical span the rank decides: a value that passes its checksum beats one with no
     // checksum, which beats one that fails it. The rank never beats position or length, so a
@@ -758,51 +768,100 @@
   // separators for line breaks, blocks, table cells and list markers). The patterns
   // run on the joined text, so a value split across nodes (<b>john</b>@example.com,
   // or a Word run boundary inside an IBAN) is still found; each placeholder goes into
-  // the first text node the match touches and the rest of the match is cut from the
+  // the text node holding most of the match and the rest of the match is cut from the
   // others. The session map, numbering and restore are those of the plain text.
+  // Whitespace is collapsed across nodes as the browser displays it, so the patterns
+  // see one space where the reader sees one.
 
   const RICH_KEEP = new Set(['p', 'div', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
     'table', 'thead', 'tbody', 'tfoot', 'caption', 'tr', 'th', 'td', 'strong', 'em', 'u', 's', 'sub', 'sup',
     'blockquote', 'pre', 'code', 'span']);
   const RICH_RENAME = { b: 'strong', i: 'em', strike: 's', tt: 'code', kbd: 'code', samp: 'code' };
   const RICH_AS_DIV = new Set(['section', 'article', 'header', 'footer', 'main', 'nav', 'aside', 'address',
-    'figure', 'figcaption', 'center', 'dl', 'dt', 'dd', 'details', 'summary']);
+    'figure', 'figcaption', 'center', 'dl', 'dt', 'dd', 'details', 'summary', 'fieldset', 'legend', 'hgroup',
+    'search']);
   // Dropped with their content: code, media, forms, metadata, and Word's deleted text.
   const RICH_DROP = new Set(['script', 'style', 'meta', 'link', 'title', 'head', 'base', 'img', 'picture',
     'svg', 'math', 'object', 'embed', 'applet', 'param', 'iframe', 'frame', 'frameset', 'video', 'audio',
     'source', 'track', 'canvas', 'map', 'area', 'form', 'input', 'button', 'select', 'option', 'optgroup',
-    'textarea', 'template', 'noscript', 'xml', 'del', 'colgroup', 'col', 'wbr', 'dialog']);
+    'textarea', 'template', 'noscript', 'noframes', 'noembed', 'xml', 'del', 'colgroup', 'col', 'wbr', 'dialog']);
   const RICH_BLOCK = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody',
     'tfoot', 'caption', 'blockquote', 'pre']);
   const RICH_NO_TEXT = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol']);
   const RICH_KEEP_EMPTY = new Set(['br', 'hr', 'td', 'th', 'li']);
-  // Soft hyphen and zero-width characters: invisible, but they would break a match.
-  const RICH_INVISIBLE = /[­​-‍⁠﻿]/g;
+  // Soft hyphen, zero-width, combining grapheme joiner and bidirectional marks:
+  // invisible, but they would break a match.
+  const RICH_INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+  // Non-breaking and typographic spaces: each counts as one space for the patterns
+  // on the second pass (the first pass sees them as they are, for AMOUNT).
+  const RICH_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+  // Colour values are compared in a normal form: lower case, no space around
+  // brackets, commas and slashes, single spaces elsewhere ("rgb(0 0 0 / 0)").
+  function normColor(v) {
+    return String(v).trim().toLowerCase().replace(/\s+/g, ' ').replace(/\s*([(),\/])\s*/g, '$1');
+  }
 
   function safeColor(v) {
-    return /^#[0-9a-f]{3,8}$/.test(v) || /^rgba?\(\s*[\d.]+%?\s*(?:,\s*[\d.]+%?\s*){2,3}\)$/.test(v) ||
+    return /^#[0-9a-f]{3,8}$/.test(v) || /^(?:rgba?|hsla?)\([\d.%, \/a-z]+\)$/.test(v) && !/[a-z]{4,}/.test(v.slice(4)) ||
       /^[a-z]{3,20}$/.test(v);
   }
 
+  // A colour that shows nothing: transparent, or an alpha channel of 0, in any syntax.
+  function invisibleColor(v) {
+    return v === 'transparent' || /^#[0-9a-f]{6}00$/.test(v) || /^#[0-9a-f]{3}0$/.test(v) ||
+      /^(?:rgba?|hsla?)\((?:[^,()\/]+,){3}0*\.?0+%?\)$/.test(v) || /^(?:rgba?|hsla?)\([^()]*\/0*\.?0+%?\)$/.test(v);
+  }
+
+  const DEFAULT_TEXT = /^(?:black|windowtext|#000|#000000|rgb\(0,0,0\)|rgb\(0 0 0\)|rgba\(0,0,0,1\)|auto|inherit|initial|unset|currentcolor)$/;
+  const DEFAULT_BACKGROUND = /^(?:white|window|#fff|#ffffff|rgb\(255,255,255\)|rgb\(255 255 255\)|rgba\(255,255,255,1\)|auto|inherit|initial|unset|none)$/;
+
   // Reads a style attribute: only colour, background colour and alignment are kept,
-  // bold/italic/underline/strike are reported so they become tags, and hidden text
-  // (display:none, visibility:hidden, mso-hide:all, font-size:0, Word comments) is flagged.
+  // bold/italic/underline/strike are reported so they become tags, display:block and
+  // similar make an inline element a block, and hidden text is flagged (display:none,
+  // visibility:hidden, mso-hide:all, opacity:0, a transparent colour, a font size of
+  // 1px or less, a zero height with overflow hidden, as in e-mail preheaders).
   function sanitizeStyle(str) {
-    const out = { css: '', bold: false, notBold: false, italic: false, underline: false, strike: false, hidden: false };
+    const out = { css: '', bold: false, notBold: false, italic: false, underline: false, strike: false,
+      hidden: false, block: false };
     if (!str) return out;
     const css = new Map();
+    let overflowHidden = false;
+    let zeroSize = false;
     for (const decl of String(str).split(';')) {
       const i = decl.indexOf(':');
       if (i < 0) continue;
       const prop = decl.slice(0, i).trim().toLowerCase();
       const val = decl.slice(i + 1).trim().toLowerCase().replace(/\s*!important$/, '');
+      const color = normColor(val);
       switch (prop) {
-        case 'display': if (val === 'none') out.hidden = true; break;
+        case 'display':
+          if (val === 'none') out.hidden = true;
+          else if (/^(?:block|list-item|table|table-row|table-cell|flex|grid|flow-root)$/.test(val)) out.block = true;
+          break;
         case 'visibility': if (val === 'hidden' || val === 'collapse') out.hidden = true; break;
         case 'mso-hide': if (val === 'all') out.hidden = true; break;
         case 'mso-list': if (val === 'ignore') out.hidden = true; break;   // Word's hand-made list bullet
         case 'mso-element': if (/comment/.test(val)) out.hidden = true; break;
-        case 'font-size': if (/^0*\.?0+(?:px|pt|em|rem|%)?$/.test(val)) out.hidden = true; break;
+        case 'opacity': if (/^0*\.?0+%?$/.test(val)) out.hidden = true; break;
+        case 'font-size': {
+          const m = /^(\d*\.?\d+)([a-z%]*)$/.exec(val);
+          if (m && (Number(m[1]) === 0 || ((m[2] === 'px' || m[2] === 'pt') && Number(m[1]) <= 1))) out.hidden = true;
+          break;
+        }
+        case 'overflow':
+        case 'overflow-x':
+        case 'overflow-y':
+          if (/\b(?:hidden|clip)\b/.test(val)) overflowHidden = true;
+          break;
+        case 'height':
+        case 'max-height':
+        case 'width':
+        case 'max-width': {
+          const m = /^(\d*\.?\d+)([a-z%]*)$/.exec(val);
+          if (m && (Number(m[1]) === 0 || ((m[2] === 'px' || m[2] === 'pt') && Number(m[1]) <= 1))) zeroSize = true;
+          break;
+        }
         case 'font-weight':
           if (val === 'bold' || val === 'bolder' || (/^\d+$/.test(val) && Number(val) >= 600)) out.bold = true;
           else if (val === 'normal' || val === 'lighter' || /^\d+$/.test(val)) out.notBold = true;
@@ -814,25 +873,56 @@
           if (/line-through/.test(val)) out.strike = true;
           break;
         case 'color':
-          if (safeColor(val) && !/^(?:black|windowtext|#000|#000000|auto|inherit|initial|unset|currentcolor)$/.test(val)) css.set('color', val);
+          if (invisibleColor(color)) out.hidden = true;
+          else if (safeColor(color) && !DEFAULT_TEXT.test(color)) css.set('color', color);
           break;
         case 'background':
         case 'background-color':
         case 'mso-highlight':
-          if (safeColor(val) && !/^(?:white|window|transparent|#fff|#ffffff|auto|inherit|initial|unset|none)$/.test(val)) css.set('background-color', val);
+          if (safeColor(color) && !invisibleColor(color) && !DEFAULT_BACKGROUND.test(color)) css.set('background-color', color);
           break;
-        case 'text-align': if (/^(?:left|right|center|justify)$/.test(val)) css.set('text-align', val); break;
+        case 'text-align': if (/^(?:right|center|justify)$/.test(val)) css.set('text-align', val); break;
       }
     }
+    if (overflowHidden && zeroSize) out.hidden = true;
     out.css = Array.from(css, ([k, v]) => k + ':' + v).join(';');
     return out;
   }
 
-  // Restore only: the address of a link, if it is http(s) or mailto.
+  // Restore only: the address of a link, if it is http(s) or mailto. Control
+  // characters are removed (browsers ignore them, so "java\nscript:" is javascript:)
+  // and spaces are encoded.
   function safeHref(href) {
-    const h = String(href || '').replace(/[\u0000- \u007F]+/g, '');
+    const h = String(href || '').replace(/[\u0000-\u001F\u007F]/g, '').trim().replace(/ /g, '%20');
     return /^(?:https?:|mailto:)/i.test(h) ? h : '';
   }
+
+  // Placeholders of this session written in a link address with encoded brackets or
+  // spaces (mailto:%5BEMAIL_1%5D, [%20URL_1%20]) are decoded to [EMAIL_1]; nothing
+  // else in the address changes (filter%5B0%5D stays as it is).
+  function decodePlaceholderRefs(h) {
+    return String(h).replace(/(?:\[|%5B)((?:[^\[\]%]|%(?!5[BbDd]))*?)(?:\]|%5D)/gi, (m, inner) => {
+      let d = inner;
+      try { d = decodeURIComponent(inner); } catch (e) { /* keep as is */ }
+      const name = '[' + d.trim() + ']';
+      return session.reverse.has(name) ? name : m;
+    });
+  }
+
+  // A link address that is only a placeholder of this session, in any of the forms
+  // restoreText accepts ([URL_1], [ URL_1 ], URL_1, %5BURL_1%5D, [MY-TYPE_1]).
+  function isPlaceholderRef(h) {
+    const d = decodePlaceholderRefs(String(h).trim());
+    if (session.reverse.has(d) || session.reverse.has('[' + d + ']')) return true;
+    // The map may be imported after the paste: the shape of a placeholder is enough
+    // here, and restoreTree checks the restored address again.
+    let shape = d;
+    try { shape = decodeURIComponent(d); } catch (e) { /* keep as is */ }
+    return /^\[\s*[^\[\]\s:\/?#]+_\d+\s*\]$|^[\p{L}\p{N}-]+_\d+$/u.test(shape);
+  }
+
+  // Hidden elements dropped by the last rebuild (the paste handler reads it).
+  let richDropped = 0;
 
   function richAttr(node, name) {
     const v = node.getAttribute ? node.getAttribute(name) : null;
@@ -843,7 +933,7 @@
   // (their placeholders are restored later). Works on DOM nodes and on any object
   // with nodeType, nodeName, nodeValue, childNodes and getAttribute (the tests).
   function rebuildTree(root, mode) {
-    return rebuildChildren(root, mode, false, '');
+    return pruneTree(collapseSpaces(rebuildChildren(root, mode, false, '')));
   }
 
   function rebuildChildren(node, mode, inPre, parentTag) {
@@ -858,23 +948,33 @@
     return children.length ? [{ tag: tag, attrs: {}, style: css || '', children: children }] : [];
   }
 
+  // An inline element shown as a block (common in HTML e-mail: links, spans, bold
+  // titles) is wrapped in a div, so it keeps its line and its own formatting.
   function rebuildNode(node, mode, inPre, parentTag) {
+    const res = rebuildElement(node, mode, inPre, parentTag);
+    if (node.nodeType !== 1 || !res.length) return res;
+    const tag = RICH_RENAME[String(node.nodeName || '').toLowerCase()] || String(node.nodeName || '').toLowerCase();
+    if (RICH_BLOCK.has(tag) || RICH_NO_TEXT.has(tag) || RICH_KEEP_EMPTY.has(tag) || RICH_AS_DIV.has(tag)) return res;
+    return sanitizeStyle(richAttr(node, 'style')).block ? wrapIn('div', res) : res;
+  }
+
+  function rebuildElement(node, mode, inPre, parentTag) {
     if (node.nodeType === 3) {
       let text = String(node.nodeValue || '').replace(RICH_INVISIBLE, '');
       if (!inPre) text = text.replace(/[ \t\n\r\f]+/g, ' ');
       if (!text || (RICH_NO_TEXT.has(parentTag) && !text.trim())) return [];
-      return [{ text: text }];
+      return [inPre ? { text: text, pre: true } : { text: text }];
     }
     if (node.nodeType !== 1) return [];   // comments (Word conditional comments too), processing instructions
     const raw = String(node.nodeName || '').toLowerCase();
     if (raw.includes(':')) return [];     // o:p, v:shape, w:… (Office namespaces)
-    if (RICH_DROP.has(raw)) return [];
+    if (RICH_DROP.has(raw)) { if (raw === 'del') richDropped++; return []; }
     const hiddenAttr = node.getAttribute ? node.getAttribute('hidden') : null;
-    if (hiddenAttr !== null && hiddenAttr !== undefined) return [];
+    if (hiddenAttr !== null && hiddenAttr !== undefined) { richDropped++; return []; }
     if (/msocom/i.test(richAttr(node, 'class')) || /^#?_msocom/i.test(richAttr(node, 'href')) ||
-        /^_msocom/i.test(richAttr(node, 'name'))) return [];   // Word comments carry the reviewer's name
+        /^_msocom/i.test(richAttr(node, 'name'))) { richDropped++; return []; }   // Word comments carry the reviewer's name
     const st = sanitizeStyle(richAttr(node, 'style'));
-    if (st.hidden) return [];
+    if (st.hidden) { richDropped++; return []; }
 
     let tag = RICH_RENAME[raw] || raw;
     if (RICH_AS_DIV.has(tag)) tag = 'div';
@@ -883,25 +983,31 @@
 
     // Google Docs wraps the whole paste in <b style="font-weight:normal">.
     if (tag === 'strong' && st.notBold) tag = 'span';
-    if (st.bold && tag !== 'strong') children = wrapIn('strong', children);
-    if (st.italic && tag !== 'em') children = wrapIn('em', children);
-    if (st.underline && tag !== 'u') children = wrapIn('u', children);
-    if (st.strike && tag !== 's') children = wrapIn('s', children);
+    // A wrapper inside a table, row or list would be moved out of it by the browser.
+    if (!RICH_NO_TEXT.has(tag)) {
+      if (st.bold && tag !== 'strong') children = wrapIn('strong', children);
+      if (st.italic && tag !== 'em') children = wrapIn('em', children);
+      if (st.underline && tag !== 'u') children = wrapIn('u', children);
+      if (st.strike && tag !== 's') children = wrapIn('s', children);
+    }
 
     let css = st.css;
     if (raw === 'font') {
-      const c = richAttr(node, 'color').trim().toLowerCase();
+      const c = normColor(richAttr(node, 'color'));
+      if (c && invisibleColor(c)) { richDropped++; return []; }
       if (c && safeColor(c) && !/^(?:black|#000|#000000)$/.test(c)) css = css ? css + ';color:' + c : 'color:' + c;
     }
 
     if (tag === 'a' && mode === 'restore') {
       if (!children.length) return [];
-      // A link whose address is only a placeholder ([URL_1], %5BURL_1%5D) is kept for
-      // restoreTree, which restores it and checks the result again.
+      // A link whose address is only a placeholder is kept for restoreTree, which
+      // restores it and checks the result again.
       const rawHref = richAttr(node, 'href').trim();
-      let decoded = rawHref;
-      try { decoded = decodeURIComponent(rawHref); } catch (e) { /* keep as is */ }
-      const href = safeHref(rawHref) || (/^\[?\s*[\p{L}\p{N}_]+\s*\]?$/u.test(decoded) ? decoded : '');
+      let href = safeHref(rawHref);
+      if (!href && isPlaceholderRef(rawHref)) {
+        href = decodePlaceholderRefs(rawHref);
+        try { href = decodeURIComponent(href).trim(); } catch (e) { /* keep as is */ }
+      }
       return [{ tag: 'a', attrs: href ? { href: href } : {}, style: css, children: children }];
     }
     if (!RICH_KEEP.has(tag)) {
@@ -925,12 +1031,34 @@
     return [{ tag: tag, attrs: attrs, style: css, children: children }];
   }
 
+  // Collapses spaces across text nodes the way the browser displays them: a space at
+  // the start of a node after a node ending with a space (or at the start of a line,
+  // cell or list item) is removed. Text inside <pre> is left as it is.
+  function collapseSpaces(tree) {
+    const parts = treeToPieces(tree);
+    let prevSpace = true;
+    parts.pieces.forEach((piece, i) => {
+      const leaf = parts.leaves[i];
+      if (!leaf) {
+        if (piece.length) prevSpace = /\s$/.test(piece);
+        return;
+      }
+      if (leaf.pre) { if (leaf.text.length) prevSpace = /\s$/.test(leaf.text); return; }
+      if (prevSpace) leaf.text = leaf.text.replace(/^ +/, '');
+      if (leaf.text.length) prevSpace = / $/.test(leaf.text);
+    });
+    return tree;
+  }
+
   // True when the tree carries something the plain text would lose. A Word paste of
-  // plain paragraphs (<p class=MsoNormal>) is not formatted: it goes to the text box.
+  // plain paragraphs (<p class=MsoNormal>) is not formatted, and neither is a text
+  // colour alone (browsers add one to almost every copy from a web page or webmail):
+  // such pastes go to the text box.
   function treeHasFormatting(nodes) {
     for (const n of nodes) {
       if (n.text !== undefined) continue;
-      if ((n.tag !== 'p' && n.tag !== 'div' && n.tag !== 'br') || n.style) return true;
+      const style = (n.style || '').split(';').filter(d => d && !/^color:/.test(d)).join(';');
+      if (n.tag === 'span' ? style : ((n.tag !== 'p' && n.tag !== 'div' && n.tag !== 'br') || style)) return true;
       if (treeHasFormatting(n.children)) return true;
     }
     return false;
@@ -938,6 +1066,9 @@
 
   // The text of the tree as pieces: text nodes (with a reference to the node, so a
   // changed piece can be written back) and fixed separators.
+  // Inside a table cell, a block or list ends with a pending line break, written
+  // only if more text follows in the same cell: a cell never starts or ends with a
+  // break (it stays on its row), but two blocks in one cell never touch.
   function treeToPieces(nodes) {
     const pieces = [];
     const fixed = [];
@@ -947,40 +1078,43 @@
       for (let i = pieces.length - 1; i >= 0; i--) if (pieces[i].length) return pieces[i].slice(-1);
       return '';
     };
-    // No line break at the start of a table cell: a paragraph inside a cell stays on the row.
     const breakLine = () => { const c = lastChar(); if (c !== '' && c !== '\n' && c !== '\t') push('\n'); };
+    const flush = ctx => { if (ctx.cell && ctx.cell.pending) { ctx.cell.pending = false; breakLine(); } };
+    const startBlock = ctx => { if (ctx.cell) ctx.cell.pending = false; breakLine(); };
+    const endBlock = ctx => { if (ctx.cell) ctx.cell.pending = true; else breakLine(); };
     function walk(list, ctx) {
       for (const n of list) {
-        if (n.text !== undefined) { push(n.text, n); continue; }
+        if (n.text !== undefined) {
+          if (n.text.length) flush(ctx);
+          push(n.text, n);
+          continue;
+        }
         const t = n.tag;
-        if (t === 'br') { push('\n'); continue; }
-        if (t === 'hr') { breakLine(); push('---\n'); continue; }
-        if (t === 'tr') { breakLine(); walk(n.children, { cells: 0 }); breakLine(); continue; }
+        const inner = { cell: ctx.cell };
+        if (t === 'br') { if (ctx.cell) ctx.cell.pending = false; push('\n'); continue; }
+        if (t === 'hr') { startBlock(ctx); push('---'); endBlock(ctx); continue; }
+        if (t === 'tr') { startBlock(ctx); walk(n.children, { row: { cells: 0 } }); endBlock(ctx); continue; }
         if (t === 'td' || t === 'th') {
-          if (ctx.cells) push('\t');
-          ctx.cells = (ctx.cells || 0) + 1;
-          walk(n.children, { inCell: true });
+          const row = ctx.row || { cells: 0 };
+          if (row.cells) push('\t');
+          row.cells++;
+          walk(n.children, { cell: { pending: false } });
           continue;
         }
         if (t === 'ul' || t === 'ol') {
-          breakLine();
-          walk(n.children, { ol: t === 'ol', n: n.attrs && n.attrs.start ? Number(n.attrs.start) : 1 });
-          breakLine();
+          startBlock(ctx);
+          walk(n.children, { cell: ctx.cell, ol: t === 'ol', n: n.attrs && n.attrs.start ? Number(n.attrs.start) : 1 });
+          endBlock(ctx);
           continue;
         }
         if (t === 'li') {
-          breakLine();
+          startBlock(ctx);
           push(ctx.ol ? (ctx.n++) + '. ' : '- ');
-          walk(n.children, {});
-          breakLine();
+          walk(n.children, inner);
+          endBlock(ctx);
           continue;
         }
-        if (RICH_BLOCK.has(t)) {
-          breakLine();
-          walk(n.children, { inCell: ctx.inCell });
-          if (!ctx.inCell) breakLine();
-          continue;
-        }
+        if (RICH_BLOCK.has(t)) { startBlock(ctx); walk(n.children, inner); endBlock(ctx); continue; }
         walk(n.children, ctx);
       }
     }
@@ -990,7 +1124,7 @@
 
   // Plain-text twin of a tree: blocks on their own line, cells separated by tabs.
   function piecesToPlain(pieces) {
-    return pieces.join('').replace(/ /g, ' ').replace(/ +\n/g, '\n').replace(/\n +/g, '\n')
+    return pieces.join('').replace(RICH_SPACES, ' ').replace(/ +\n/g, '\n').replace(/\n +/g, '\n')
       .replace(/\n{3,}/g, '\n\n').trim();
   }
 
@@ -1039,12 +1173,86 @@
     return res;
   }
 
-  // censorText over pieces: the same matches, placeholders and session map as the
-  // joined text. A non-breaking space counts as a space for the patterns.
+  // The placeholders of this session already in the text are masked before the
+  // patterns run, so no match can touch them: a custom pattern such as "code" does
+  // not rewrite [CODE_1] on a later pass, and a URL around [EMAIL_1] is cut there
+  // instead of being dropped with the values inside it. The mask has the same length.
+  function maskPlaceholders(text) {
+    return text.replace(/\[[^\[\]]+_\d+\]/g, m => (session.reverse.has(m) ? '\u0001'.repeat(m.length) : m));
+  }
+
+  // A pattern that accepts any character (the URL pattern, some custom patterns) can
+  // run through a mask: the match is cut there, and each part outside the mask keeps
+  // the type of the match.
+  function cutAtMask(matches, masked, text) {
+    const out = [];
+    for (const m of matches) {
+      let i = m.start;
+      while (i < m.end) {
+        while (i < m.end && masked[i] === '\u0001') i++;
+        let j = i;
+        while (j < m.end && masked[j] !== '\u0001') j++;
+        if (j > i && text.slice(i, j).trim()) out.push({ start: i, end: j, type: m.type, rank: m.rank, value: text.slice(i, j) });
+        i = j;
+      }
+    }
+    return out;
+  }
+
+  function matchesOutsidePlaceholders(text) {
+    const masked = maskPlaceholders(text);
+    return cutAtMask(findAllMatches(masked), masked, text);
+  }
+
+  // The text with each run of spaces that contains a non-breaking or typographic
+  // space read as one ordinary space ("4111&nbsp; 1111" as a reader sees it), with
+  // the position in the original text of each character. Runs of ordinary spaces
+  // only stay as they are: in plain text they align columns.
+  function compactSpaces(text) {
+    const chars = [];
+    const pos = [];
+    const runs = /[ \u00A0\u2000-\u200A\u202F\u205F\u3000]+/g;
+    let last = 0;
+    let m;
+    while ((m = runs.exec(text)) !== null) {
+      for (let i = last; i < m.index; i++) { chars.push(text[i]); pos.push(i); }
+      if (/[^ ]/.test(m[0])) {
+        chars.push(' ');
+        pos.push(m.index);
+      } else {
+        for (let i = m.index; i < m.index + m[0].length; i++) { chars.push(' '); pos.push(i); }
+      }
+      last = m.index + m[0].length;
+    }
+    for (let i = last; i < text.length; i++) { chars.push(text[i]); pos.push(i); }
+    pos.push(text.length);
+    return { text: chars.join(''), pos: pos };
+  }
+
+  // The matches of the formatted text. The patterns read it twice: as it is (an
+  // amount grouped with non-breaking spaces stays whole) and with non-breaking and
+  // typographic spaces as spaces and runs of spaces as one (as a reader sees
+  // "4111&nbsp; 1111"). The candidates of both readings are resolved together, so
+  // the longest wins and numbering follows reading order.
+  function formattedMatches(text) {
+    const masked = maskPlaceholders(text);
+    const cands = collectMatches(masked);
+    const c = compactSpaces(masked);
+    if (c.text !== masked) {
+      for (const m of collectMatches(c.text)) {
+        m.start = c.pos[m.start];
+        m.end = c.pos[m.end - 1] + 1;
+        cands.push(m);
+      }
+    }
+    return cutAtMask(resolveMatches(cands, masked), masked, text);
+  }
+
+  // censorText over pieces: one placeholder per match of the joined text, with the
+  // session map and numbering of the plain text.
   function censorSegments(segs, fixed) {
     fixed = fixed || segs.map(() => false);
-    const scan = segs.join('').replace(/ /g, ' ');
-    const matches = findAllMatches(scan);
+    const matches = formattedMatches(segs.join(''));
     for (const m of matches) m.placeholder = getOrCreatePlaceholder(m.type, m.value);
     return applyToPieces(segs, fixed, matches.map(m => ({ start: m.start, end: m.end, text: m.placeholder })));
   }
@@ -1071,20 +1279,34 @@
     return out;
   }
 
+  function sessionSnapshot() {
+    return { forward: new Map(session.forward), reverse: new Map(session.reverse), counters: Object.assign({}, session.counters) };
+  }
+
+  function sessionRollback(snap) {
+    session.forward = snap.forward;
+    session.reverse = snap.reverse;
+    session.counters = snap.counters;
+  }
+
   // Redacts a tree in place. Returns its plain-text twin and whether the patterns
-  // still find something in it after two more passes (then the caller must not
-  // show the formatted output).
+  // still find something in it (outside the placeholders) after two more passes;
+  // then the session map is put back as it was and the caller must not show the
+  // formatted output.
   function censorTree(tree) {
+    const snap = sessionSnapshot();
     let parts = treeToPieces(tree);
     writeBack(parts, censorSegments(parts.pieces, parts.fixed));
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       parts = treeToPieces(tree);
       const plain = piecesToPlain(parts.pieces);
-      if (findAllMatches(plain).length === 0) return { tree: pruneTree(tree), text: plain, clean: true };
-      writeBack(parts, censorSegments(parts.pieces, parts.fixed));
+      if (formattedMatches(plain).length === 0) {
+        return { tree: pruneTree(tree), text: plain, clean: true };
+      }
+      if (pass < 2) writeBack(parts, censorSegments(parts.pieces, parts.fixed));
     }
-    const plain = piecesToPlain(treeToPieces(tree).pieces);
-    return { tree: pruneTree(tree), text: plain, clean: findAllMatches(plain).length === 0 };
+    sessionRollback(snap);
+    return { tree: pruneTree(tree), text: piecesToPlain(treeToPieces(tree).pieces), clean: false };
   }
 
   function restoreTree(tree) {
@@ -1094,9 +1316,7 @@
       for (const n of nodes) {
         if (n.text !== undefined) continue;
         if (n.tag === 'a' && n.attrs.href) {
-          let h = n.attrs.href;
-          try { h = decodeURIComponent(h); } catch (e) { /* malformed escape: keep as is */ }
-          const restored = safeHref(restoreText(h));
+          const restored = safeHref(restoreText(decodePlaceholderRefs(n.attrs.href)));
           if (restored) n.attrs.href = restored; else delete n.attrs.href;
         }
         links(n.children);
@@ -1107,9 +1327,10 @@
   }
 
   // HTML of a tree. Only allowed tags and attributes exist in it, and every text and
-  // attribute value is escaped. With borders, tables get visible cell borders (their
-  // Word borders were in the dropped styles): used for the clipboard copy.
-  function serializeTree(nodes, borders) {
+  // attribute value is escaped. With forCopy, tables get visible cell borders (their
+  // Word borders were in the dropped styles); without it (the page), links open in a
+  // new tab, so a click does not leave the page and lose the session map.
+  function serializeTree(nodes, forCopy) {
     let h = '';
     for (const n of nodes) {
       if (n.text !== undefined) { h += escapeHtml(n.text); continue; }
@@ -1118,12 +1339,13 @@
       for (const k of ['href', 'colspan', 'rowspan', 'start']) {
         if (n.attrs && n.attrs[k] !== undefined) a += ' ' + k + '="' + escapeHtml(String(n.attrs[k])) + '"';
       }
+      if (n.tag === 'a' && n.attrs && n.attrs.href && !forCopy) a += ' target="_blank" rel="noopener noreferrer"';
       let style = n.style || '';
-      if (borders && n.tag === 'table') style = 'border-collapse:collapse' + (style ? ';' + style : '');
-      if (borders && (n.tag === 'td' || n.tag === 'th')) style = 'border:1px solid #999;padding:2px 6px' + (style ? ';' + style : '');
+      if (forCopy && n.tag === 'table') style = 'border-collapse:collapse' + (style ? ';' + style : '');
+      if (forCopy && (n.tag === 'td' || n.tag === 'th')) style = 'border:1px solid #999;padding:2px 6px' + (style ? ';' + style : '');
       if (style) a += ' style="' + escapeHtml(style) + '"';
       if (n.tag === 'br' || n.tag === 'hr') { h += '<' + n.tag + a + '>'; continue; }
-      h += '<' + n.tag + a + '>' + serializeTree(n.children, borders) + '</' + n.tag + '>';
+      h += '<' + n.tag + a + '>' + serializeTree(n.children, forCopy) + '</' + n.tag + '>';
     }
     return h;
   }
@@ -1356,7 +1578,15 @@
 
   function parseClipboardHtml(html, mode) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
+    richDropped = 0;
     return rebuildTree(doc.body, mode);
+  }
+
+  function insertIntoTextarea(area, text) {
+    const start = area.selectionStart || 0;
+    const end = area.selectionEnd || 0;
+    area.value = area.value.slice(0, start) + text + area.value.slice(end);
+    area.selectionStart = area.selectionEnd = start + text.length;
   }
 
   function richInput(textareaId, richId, removeId, mode) {
@@ -1390,13 +1620,25 @@
       const html = e.clipboardData && e.clipboardData.getData('text/html');
       if (!html) return;
       const tree = parseClipboardHtml(html, mode);
-      if (!treeHasFormatting(tree)) return;   // plain paragraphs: the textarea takes text/plain
+      if (!treeHasFormatting(tree)) {
+        // Plain paragraphs: the textarea takes the text. If the copy held hidden text
+        // (transparent, zero-size, preheaders), the browser's text/plain may contain
+        // it: the cleaned text is used instead. Invisible characters are removed.
+        const plain = e.clipboardData.getData('text/plain') || '';
+        if (richDropped || RICH_INVISIBLE.test(plain)) {
+          RICH_INVISIBLE.lastIndex = 0;
+          e.preventDefault();
+          insertIntoTextarea(area, richDropped ? piecesToPlain(treeToPieces(tree).pieces) : plain.replace(RICH_INVISIBLE, ''));
+        }
+        RICH_INVISIBLE.lastIndex = 0;
+        return;
+      }
       e.preventDefault();
-      // The paste replaces the selection; text before and after it is kept as lines.
+      // The paste replaces the selection; the text before and after it is kept,
+      // with its own line breaks.
       const before = area.value.slice(0, area.selectionStart || 0);
       const after = area.value.slice(area.selectionEnd || 0);
-      field.showFormatted((before ? plainToHtml(before) + '<br>' : '') + serializeTree(tree) +
-        (after ? '<br>' + plainToHtml(after) : ''));
+      field.showFormatted(plainToHtml(before) + serializeTree(tree) + plainToHtml(after));
     });
     rich.addEventListener('paste', e => {
       e.preventDefault();
@@ -1407,6 +1649,7 @@
       document.execCommand('insertHTML', false, insert);
     });
     // Dropped content (images, files, remote HTML) would bypass the filter.
+    rich.addEventListener('dragover', e => e.preventDefault());
     rich.addEventListener('drop', e => e.preventDefault());
     removeBtn.addEventListener('click', () => {
       field.showPlain(piecesToPlain(treeToPieces(rebuildTree(rich, mode)).pieces));
@@ -1444,10 +1687,13 @@
   }
 
   // Copies HTML and its plain-text twin together: Word and Outlook take the HTML,
-  // plain-text fields (many AI chat boxes) take the text.
+  // plain-text fields (many AI chat boxes) take the text. Outside a secure context,
+  // or without ClipboardItem, the copy event is used straight away, while the click
+  // still counts as a user action.
   function copyFormatted(html, text, btn) {
     const doc = '<html><head><meta charset="utf-8"></head><body>' + html + '</body></html>';
-    if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
+    const secure = typeof isSecureContext === 'undefined' || isSecureContext;
+    if (secure && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
       navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([doc], { type: 'text/html' }),
         'text/plain': new Blob([text], { type: 'text/plain' })
@@ -1463,10 +1709,20 @@
       e.clipboardData.setData('text/plain', text);
       e.preventDefault();
     };
+    // execCommand('copy') needs a selection: a hidden textarea provides one.
+    const holder = document.createElement('textarea');
+    holder.value = text || ' ';
+    holder.setAttribute('readonly', '');
+    holder.style.position = 'fixed';
+    holder.style.top = '-1000px';
+    holder.style.opacity = '0';
+    document.body.appendChild(holder);
+    holder.select();
     document.addEventListener('copy', onCopy);
     let ok = false;
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     document.removeEventListener('copy', onCopy);
+    document.body.removeChild(holder);
     showCopyFeedback(btn, ok ? undefined : 'Copy failed');
   }
 
@@ -1485,10 +1741,11 @@
         censorOutput.showFormatted(r.tree, r.text);
       } else {
         alert('The formatted text could not be redacted safely. It is shown as plain text instead.');
-        censorOutput.showPlain(censorText(plainInput));
+        censorOutput.showPlain(censorSegments([plainInput])[0]);
       }
     } else {
-      censorOutput.showPlain(censorText(c.text));
+      // One piece: censorText plus the reading with typographic spaces as spaces.
+      censorOutput.showPlain(censorSegments([c.text.replace(RICH_INVISIBLE, '')])[0]);
     }
     document.getElementById('output-text-wrap').style.display = '';
     updateMapTable();

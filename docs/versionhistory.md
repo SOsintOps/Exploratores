@@ -4,6 +4,19 @@ Changelog of all releases and improvements to the Exploratores OSINT Toolkit.
 
 ---
 
+## 3.15.1 — 2026
+
+- **Fixed:** Redactor, formatted text: a value could stay in clear when the formatting changed how its text was read. Spaces are now collapsed across formatting runs as the browser shows them (`<b>4111 </b> <b>1111…</b>`), and non-breaking and typographic spaces, alone or next to an ordinary space, are read as one space; a paragraph, list or nested table inside a table cell no longer runs into the text that follows it; an inline element or a link shown as a block keeps its own line; bidirectional marks and other invisible characters (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069) are removed before matching.
+- **Fixed:** Redactor, formatted text: hidden text is removed in more forms: transparent text in any colour syntax, opacity 0, a font size of 1px or less, and e-mail preheaders (zero width or height, or 1px, with overflow hidden).
+- **Fixed:** Redactor: an amount grouped with narrow no-break or thin spaces (U+202F, U+2009), as in French and ISO formats, and an IBAN grouped with such spaces are redacted whole, also in plain text and CSV.
+- **Fixed:** Redactor: a placeholder already in the text is never rewritten by a later match (a custom pattern such as `code` no longer turns [CODE_1] into a new placeholder), and a URL or pattern running through a placeholder is cut there instead of leaving the values after it in clear. When the formatted text cannot be redacted safely, the Redaction Map is put back as it was before the plain-text fallback. In Restore, a link whose address is a placeholder keeps it even when the map is imported after the paste.
+- **Fixed:** Redactor, Restore: link addresses keep their encoding and spaces; placeholders in a link address are restored also with spaces or encoded brackets (`mailto:[ EMAIL_1 ]`, `%5BURL_1%5D`) and with a hyphen in the type name; restored links on the page open in a new tab, so a click does not lose the session.
+- **Changed:** Redactor: a copy whose only formatting is the text colour (most copies from web pages and webmail) stays in the plain-text box, as does black text on white; if the copy held hidden text or invisible characters, they are removed from what is pasted. Plain text is redacted with the same reading of non-breaking and typographic spaces as formatted text (runs of ordinary spaces, which align columns, are left as they are), and invisible characters are removed first.
+- **Fixed:** Redactor: bold, italics or underlining set on a whole table or list no longer produce invalid HTML; pasting formatted text after existing text no longer adds a line break; dragging content into the formatted box is blocked.
+- **Tests:** `tests/redactor.test.js`: one test for each case above (141 tests).
+
+---
+
 ## 3.15.0 — 2026
 
 - **New:** Redactor: the Text mode accepts formatted text pasted from Word or an e-mail client (Outlook, Gmail, Thunderbird) and keeps bold, italics, underlining, headings, lists, tables, colours and alignment in the redacted text. Images, hidden text, Word comments and deleted revisions, styles and link addresses are removed, because they can carry personal data that the patterns do not see (Outlook Safe Links, for example, carry the recipient's address). A value split by the formatting, such as an e-mail address half in bold or an IBAN that Word cut into several runs, is still found. *Copy to Clipboard* copies the formatted version, for Word and e-mail, together with a plain-text version for fields that take plain text only. *Remove formatting* turns the input back into plain text. Plain text works as before, and there is still one Text mode and one CSV mode.

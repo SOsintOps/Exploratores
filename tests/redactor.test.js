@@ -291,7 +291,7 @@ run(`
   function wrapRoot(root) { return { childNodes: [root] }; }
   function html(root, mode) { return serializeTree(rebuildTree(wrapRoot(root), mode || 'censor')); }
   function redactHtml(root) { const t = rebuildTree(wrapRoot(root), 'censor'); const r = censorTree(t); return { html: serializeTree(r.tree), text: r.text, clean: r.clean }; }
-  function restoreHtml(root) { const t = rebuildTree(wrapRoot(root), 'restore'); const r = restoreTree(t); return { html: serializeTree(r.tree), text: r.text }; }
+  function restoreHtml(root) { const t = rebuildTree(wrapRoot(root), 'restore'); const r = restoreTree(t); return { html: serializeTree(r.tree, true), text: r.text, page: serializeTree(r.tree) }; }
 `);
 const segs = (arr, fixed) => JSON.parse(run('JSON.stringify(censorSegments(' + JSON.stringify(arr) + (fixed ? ',' + JSON.stringify(fixed) : '') + '))'));
 const rsegs = arr => JSON.parse(run('JSON.stringify(restoreSegments(' + JSON.stringify(arr) + '))'));
@@ -451,6 +451,167 @@ test('censorTree: nothing left for the patterns in the output', () => {
   eq(r.clean, true);
   eq(run('findAllMatches(' + JSON.stringify(r.text) + ').length'), 0);
   eq(/RSSMRA|IT60|X054/.test(r.html), false, 'html clean');
+});
+
+test('review P1: spaces across nodes collapse, so a split card or phone is still found', () => {
+  let r = R(`redactHtml(E('p', null, 'Carta: ', E('b', null, '4111 '), '\\n', E('b', null, '1111 1111 1111')))`);
+  eq(/4111|1111/.test(r.html + r.text), false, 'card in clear: ' + r.html);
+  r = R(`redactHtml(E('p', null, 'Tel: ', E('span', { style: 'color:red' }, '335 '), C(' x '), E('span', { style: 'color:red' }, ' 123 4567')))`);
+  eq(/335|4567/.test(r.html + r.text), false, 'phone in clear: ' + r.html);
+});
+test('review P2: a block followed by text in the same cell keeps a separator', () => {
+  let r = R(`redactHtml(E('table', null, E('tr', null, E('td', null, E('p', null, 'CF'), 'RSSMRA85M01H501Q'))))`);
+  eq(r.text, 'CF\n[CF_1]');
+  r = R(`redactHtml(E('table', null, E('tr', null, E('td', null, E('div', null, 'Carta'), '4111111111111111'))))`);
+  eq(/4111/.test(r.html), false, 'card in clear');
+  r = R(`redactHtml(E('table', null, E('tr', null, E('td', null, E('ul', null, E('li', null, 'uno'))), E('td', null, 'due'))))`);
+  eq(r.text, '- uno\tdue');
+});
+test('review P3: amount with non-breaking thousands separators stays whole', () => {
+  const r = R(`redactHtml(E('p', null, 'Totale: ', E('b', null, '€\\u00A01\\u00A0250\\u00A0000,00')))`);
+  eq(r.html, '<p>Totale: <strong>[AMOUNT_1]</strong></p>');
+});
+test('review 2 N1: a space next to a non-breaking space across nodes does not hide a card', () => {
+  const r = R(`redactHtml(E('p', null, E('b', null, '4111\\u00A0'), ' ', E('b', null, '1111 1111 1111')))`);
+  eq(/4111|1111/.test(r.html + r.text), false, 'card in clear: ' + r.html);
+});
+test('review 2 P3: amounts grouped with narrow or thin spaces stay whole', () => {
+  for (const a of ['€\\u202F1\\u202F250\\u202F000,00', '1\\u202F250\\u202F000,00\\u202F€', '€ 1\\u2009250\\u2009000,00']) {
+    reset();
+    const r = R("redactHtml(E('p', null, 'Totale ', E('b', null, '" + a + "')))");
+    eq(r.html, '<p>Totale <strong>[AMOUNT_1]</strong></p>', a);
+  }
+  eq(censor('Totale € 1\u2009250\u2009000,00'), 'Totale [AMOUNT_1]', 'plain text too');
+});
+test('review 2 N7: a table nested in a cell stays on the row', () => {
+  const r = R(`redactHtml(E('table', null, E('tr', null, E('td', null, 'A', E('table', null, E('tr', null, E('td', null, 'X'), E('td', null, 'Y')))), E('td', null, 'B'))))`);
+  eq(r.text, 'A\nX\tY\tB');
+});
+test('review 2 N1: a URL around a known placeholder does not hide the values after it', () => {
+  setMap({ '[EMAIL_1]': 'mario@x.it' });
+  let r = R(`redactHtml(E('p', null, 'Vedi https://privato.it/u/[EMAIL_1]?cf=RSSMRA85M01H501Q'))`);
+  eq(/RSSMRA|privato/.test(r.html), false, 'in clear: ' + r.html);
+  eq(r.html.includes('[EMAIL_1]'), true, 'placeholder kept');
+  run(`addCustomPattern('REF', 'ref:[^.]+', 'i', '#555555', false)`);
+  try {
+    r = R(`redactHtml(E('p', null, 'ref: [EMAIL_1] cf RSSMRA85M01H501Q.'))`);
+    eq(/RSSMRA/.test(r.html), false, 'in clear: ' + r.html);
+  } finally {
+    run(`removeCustomPattern('REF')`);
+  }
+});
+test('review 2 N2: values with narrow or no-break spaces are redacted whole', () => {
+  for (const v of ['IT60 X054 2811 1010\\u202F0000\\u202F0123\\u202F456', 'DE89 3704 0044\\u202F0532\\u202F0130\\u202F00',
+    '+39 335 123 45\\u00A067', '0039 335 123\\u00A04567']) {
+    reset();
+    const r = R("redactHtml(E('p', null, 'X: " + v + " fine'))");
+    eq(/\d{2}/.test(r.html.replace(/\[[A-Z_]+_\d+\]/g, '')), false, v + ' -> ' + r.html);
+  }
+});
+test('review 2 N7a: numbering follows reading order across both readings', () => {
+  let r = R(`redactHtml(E('p', null, 'Tel 1: +39\\u00A0335\\u00A0123\\u00A04567 — Tel 2: +39 338 987 6543'))`);
+  eq(r.html, '<p>Tel 1: [PHONE_IT_MOBILE_1] — Tel 2: [PHONE_IT_MOBILE_2]</p>');
+  reset();
+  r = R(`redactHtml(E('p', null, 'C1: 4111\\u20091111\\u20091111\\u20091111 — C2: 4222 2222 2222 2222'))`);
+  eq(r.html, '<p>C1: [VISA_1] — C2: [VISA_2]</p>');
+});
+test('review 2 N4: links and inline elements shown as blocks keep their lines', () => {
+  let r = R(`redactHtml(E('div', null, E('a', { href: 'https://x.it', style: 'display:block' }, 'CF'), E('a', { href: 'https://x.it', style: 'display:block' }, 'RSSMRA85M01H501Q')))`);
+  eq(r.text, 'CF\n[CF_1]');
+  setMap({ '[CF_1]': 'RSSMRA85M01H501Q', '[CF_2]': 'VRDLGI80A01F205X' });
+  const rr = R(`restoreHtml(E('div', null, E('a', { href: 'https://x.it', style: 'display:block' }, 'CF_1'), E('a', { href: 'https://x.it', style: 'display:block' }, 'CF_2')))`);
+  eq(rr.text, 'RSSMRA85M01H501Q\nVRDLGI80A01F205X');
+  eq(run(`html(E('div', null, E('b', { style: 'display:block' }, 'Titolo'), E('em', { style: 'display:block' }, 'Nota')))`),
+    '<div><div><strong>Titolo</strong></div><div><em>Nota</em></div></div>');
+});
+test('review 2 N5: plain redaction reads typographic spaces and strips invisible characters', () => {
+  eq(run(`censorSegments(['Tel +39\\u202F335\\u202F123\\u202F4567'])[0]`), 'Tel [PHONE_IT_MOBILE_1]');
+});
+test('review 2 N6: more invisible colours, preheaders and U+061C', () => {
+  eq(run(`html(E('p', null, 'Ok ', E('span', { style: 'color: rgb(0, 0, 0, 0)' }, 'a'), E('span', { style: 'color: rgb(0 0 0 / 0)' }, 'b'),
+    E('span', { style: 'color: hsla(0,0%,0%,0)' }, 'c'), E('div', { style: 'width:0;overflow:hidden' }, 'W0'),
+    E('div', { style: 'height:1px;overflow:hidden' }, 'H1'), E('div', { style: 'max-height:0;overflow-y:hidden' }, 'OY')))`), '<p>Ok </p>');
+  eq(run(`treeHasFormatting(rebuildTree(wrapRoot(E('span', { style: 'background-color: rgb(255, 255, 255, 0)' }, 'testo')), 'censor'))`), false);
+  const r = R(`redactHtml(E('p', null, 'mario\\u061C@firma.de'))`);
+  eq(r.html, '<p>[EMAIL_1]</p>');
+  eq(run(`sanitizeStyle('color: rgb(200, 0, 0)').css`), 'color:rgb(200,0,0)');
+});
+test('review 2 N7b: placeholder link addresses with spaces restored; other encoded brackets untouched', () => {
+  setMap({ '[EMAIL_1]': 'mario@x.it', '[URL_1]': 'https://rossi.it' });
+  const r = R(`restoreHtml(E('p', null, E('a', { href: 'mailto:[ EMAIL_1 ]' }, 'a'), E('a', { href: '[ URL_1 ]' }, 'b'),
+    E('a', { href: '%5B%20URL_1%20%5D' }, 'c'), E('a', { href: 'https://example.com/search?filter%5B0%5D=ok' }, 'd')))`);
+  eq(r.html, '<p><a href="mailto:mario@x.it">a</a><a href="https://rossi.it">b</a><a href="https://rossi.it">c</a><a href="https://example.com/search?filter%5B0%5D=ok">d</a></p>');
+});
+test('review 3 T2: IBAN with narrow no-break spaces redacted whole, also in plain text and CSV', () => {
+  eq(censor('IBAN IT60 X054 2811 1010\u202F0000\u202F0123\u202F456 fine'), 'IBAN [IBAN_1] fine');
+  reset();
+  eq(censor('IBAN IT60 X054 2811 1010\n0000 0123 456 end'), 'IBAN [IBAN_1] end', 'one line break still allowed');
+});
+test('review 3 T3: a placeholder link address is kept before the map is imported', () => {
+  eq(run(`html(E('p', null, E('a', { href: '[URL_1]' }, 'sito'), E('a', { href: '%5B%20MY-TYPE_2%20%5D' }, 'x'), E('a', { href: '[foo]' }, 'y')), 'restore')`),
+    '<p><a href="[URL_1]" target="_blank" rel="noopener noreferrer">sito</a><a href="[ MY-TYPE_2 ]" target="_blank" rel="noopener noreferrer">x</a><a>y</a></p>');
+  setMap({ '[URL_1]': 'https://rossi.it' });
+  const r = R(`restoreHtml(E('p', null, E('a', { href: '[URL_1]' }, 'sito'), E('a', { href: '[URL_9]' }, 'z')))`);
+  eq(r.html, '<p><a href="https://rossi.it">sito</a><a>z</a></p>');
+});
+test('review 3 T4: runs of ordinary spaces in plain text are left as they are', () => {
+  eq(run(`censorSegments(['Cod 06        1234567'])[0]`), 'Cod 06        1234567');
+  eq(run(`censorSegments(['AB      123      CD'])[0]`), 'AB      123      CD');
+  eq(run(`censorSegments(['Carta 4111\u00A0 1111 1111 1111'])[0]`), 'Carta [VISA_1]');
+});
+test('review 3 T1: transparent font, deleted text and Word comments count as dropped hidden text', () => {
+  for (const code of [`E('font', { color: 'transparent' }, 'Segreto')`, `E('del', null, 'Cancellato')`, `E('div', { class: 'msocomtxt' }, 'Commento')`]) {
+    run('richDropped = 0');
+    run(`rebuildTree(wrapRoot(E('div', null, E('p', null, 'Ok'), ${code})), 'censor')`);
+    eq(run('richDropped') > 0, true, code);
+  }
+});
+test('review P4: bidirectional marks and typographic spaces do not hide a value', () => {
+  let r = R(`redactHtml(E('p', null, 'Contatto: ', E('b', null, 'mario\\u200E@firma.de')))`);
+  eq(r.html, '<p>Contatto: <strong>[EMAIL_1]</strong></p>');
+  r = R(`redactHtml(E('p', null, 'Tel ', E('b', null, '+39\\u202F335\\u202F123\\u202F4567')))`);
+  eq(/335|4567/.test(r.html), false, 'phone in clear: ' + r.html);
+  r = R(`redactHtml(E('p', null, E('b', null, '4111\\u20091111\\u20091111\\u20091111')))`);
+  eq(/4111/.test(r.html), false, 'card in clear: ' + r.html);
+});
+test('review P5: transparent, zero-opacity and preheader text dropped; display:block keeps lines apart', () => {
+  eq(run(`html(E('p', null, 'Ok ', E('span', { style: 'color:transparent' }, 'Mario Rossi'), E('span', { style: 'color:rgba(0, 0, 0, 0)' }, 'x'), E('span', { style: 'opacity:0' }, 'y'), E('span', { style: 'font-size:0cm' }, 'z'), E('span', { style: 'font-size:1px' }, 'w'), E('div', { style: 'max-height:0;overflow:hidden' }, 'preheader'), E('font', { color: 'transparent' }, 'f')))`), '<p>Ok </p>');
+  const r = R(`redactHtml(E('div', null, E('span', { style: 'display:block' }, 'CF'), E('span', { style: 'display:block' }, 'RSSMRA85M01H501Q')))`);
+  eq(r.text, 'CF\n[CF_1]');
+  eq(run(`html(E('fieldset', null, E('legend', null, 'Carta'), 'x'))`), '<div><div>Carta</div>x</div>');
+  eq(run(`html(E('p', null, 'a', E('noembed', null, 'secret'), E('noframes', null, 'secret')))`), '<p>a</p>');
+});
+test('review C1: a custom pattern never rewrites its own placeholder; a failed redaction leaves the map as it was', () => {
+  run(`addCustomPattern('CODE', 'code', 'i', '#555555', false)`);
+  try {
+    const r = R(`redactHtml(E('p', null, 'Vedi ', E('b', null, 'code'), ' qui'))`);
+    eq(r.html, '<p>Vedi <strong>[CODE_1]</strong> qui</p>');
+    eq(r.clean, true);
+    eq(run('session.reverse.size'), 1, 'map size');
+  } finally {
+    run(`removeCustomPattern('CODE')`);
+  }
+});
+test('review C2: link addresses keep their encoding and spaces; placeholders with a hyphen restored', () => {
+  setMap({ '[EMAIL_1]': 'mario@x.it', '[MY-TYPE_1]': 'https://rossi.it' });
+  const r = R(`restoreHtml(E('p', null, E('a', { href: 'https://example.com/q?a=1%262&s=Hello%20World' }, 'l'), ' ',
+    E('a', { href: 'mailto:[EMAIL_1]?subject=Ciao%20Mario' }, 'm'), ' ', E('a', { href: '[MY-TYPE_1]' }, 's')))`);
+  eq(r.html, '<p><a href="https://example.com/q?a=1%262&amp;s=Hello%20World">l</a> <a href="mailto:mario@x.it?subject=Ciao%20Mario">m</a> <a href="https://rossi.it">s</a></p>');
+  eq(run(`safeHref('https://x.it/a b')`), 'https://x.it/a%20b');
+});
+test('review C3: bold on a table goes nowhere invalid', () => {
+  eq(run(`html(E('table', { style: 'font-weight:bold' }, E('tr', null, E('td', null, 'Mario'))))`), '<table><tr><td>Mario</td></tr></table>');
+});
+test('review S1: links in the page open in a new tab, not in the copy', () => {
+  setMap({ '[URL_1]': 'https://rossi.it' });
+  const r = R(`restoreHtml(E('p', null, E('a', { href: '[URL_1]' }, 's')))`);
+  eq(r.page, '<p><a href="https://rossi.it" target="_blank" rel="noopener noreferrer">s</a></p>');
+  eq(r.html, '<p><a href="https://rossi.it">s</a></p>');
+});
+test('review D1: black text on white and left alignment are not formatting', () => {
+  eq(run(`treeHasFormatting(rebuildTree(wrapRoot(E('span', { style: 'color: rgb(0, 0, 0); background-color: rgb(255, 255, 255); text-align: left' }, 'testo')), 'censor'))`), false);
+  eq(run(`treeHasFormatting(rebuildTree(wrapRoot(E('span', { style: 'color: rgb(32, 33, 36)' }, 'testo')), 'censor'))`), false);
+  eq(run(`treeHasFormatting(rebuildTree(wrapRoot(E('span', { style: 'background-color:#ff0' }, 'testo')), 'censor'))`), true);
 });
 
 if (failures.length) {
