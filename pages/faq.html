@@ -349,6 +349,7 @@
       <h3 id="q-redactor-what">What is the Redactor tool and how does it work?</h3>
       <p>The Redactor (accessible under the <strong>Tools</strong> menu) is a browser-side PII removal tool designed for workflows that involve submitting case text to external AI models. It scans input text or CSV files and replaces sensitive values with numbered placeholders such as <code>[EMAIL_1]</code>, <code>[VAT_IT_1]</code>, or <code>[AMEX_1]</code>. The same value always receives the same placeholder within a session, so the mapping is consistent. A <strong>Redaction Map</strong> records every substitution and can be exported as JSON for later use, or as CSV for use in other tools.</p>
       <p>All processing runs locally in your browser. No data is transmitted to any server.</p>
+      <p>Formatted text pasted from Word or an e-mail client (Outlook, Gmail, Thunderbird) keeps its formatting: bold, italics, underlining, headings, lists, tables, colours and alignment. Images, hidden text, Word comments and deleted revisions, styles and link addresses are removed, because they can carry personal data that the patterns do not see. <em>Copy to Clipboard</em> then copies both a formatted and a plain-text version, and <em>Remove formatting</em> turns the input back into plain text. Restore works the same way on a formatted AI answer.</p>
       <p>Detected categories out of the box:</p>
       <ul>
         <li><strong>EMAIL</strong>: standard email addresses.</li>
@@ -402,7 +403,7 @@
 </main>
 
 <footer>
-  <p>Exploratores 3.14.0 <a href="./license.html">License</a></p>
+  <p>Exploratores 3.15.0 <a href="./license.html">License</a></p>
 </footer>
 
 <script src="../assets/menu/navigation.js"></script>

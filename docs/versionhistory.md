@@ -4,6 +4,14 @@ Changelog of all releases and improvements to the Exploratores OSINT Toolkit.
 
 ---
 
+## 3.15.0 — 2026
+
+- **New:** Redactor: the Text mode accepts formatted text pasted from Word or an e-mail client (Outlook, Gmail, Thunderbird) and keeps bold, italics, underlining, headings, lists, tables, colours and alignment in the redacted text. Images, hidden text, Word comments and deleted revisions, styles and link addresses are removed, because they can carry personal data that the patterns do not see (Outlook Safe Links, for example, carry the recipient's address). A value split by the formatting, such as an e-mail address half in bold or an IBAN that Word cut into several runs, is still found. *Copy to Clipboard* copies the formatted version, for Word and e-mail, together with a plain-text version for fields that take plain text only. *Remove formatting* turns the input back into plain text. Plain text works as before, and there is still one Text mode and one CSV mode.
+- **New:** Redactor: Restore keeps the formatting of a pasted AI answer too. Placeholders split by the formatting (`[**EMAIL_1**]`) and placeholders in link addresses (`mailto:[EMAIL_1]`) are restored; only http, https and mailto links are kept.
+- **Tests:** `tests/redactor.test.js` covers the formatted text: values split across text nodes, placeholder numbering, restore across nodes, removal of scripts, styles, images, comments, hidden text and link addresses, the style filter and the link check.
+
+---
+
 ## 3.14.0 — 2026
 
 - **New:** Redactor: the Redaction Map can be exported as CSV. *Copy CSV* copies it to the clipboard and *Export CSV* downloads `redaction-map.csv`; both use the columns Placeholder, Type and Original Value, a comma separator and the same order as the table. The CSV is for use in other tools: *Import Map* still takes the JSON only.

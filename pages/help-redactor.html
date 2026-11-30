@@ -21,6 +21,7 @@
         <ul>
             <li><a href="#redactor-overview">What Redactor does</a></li>
             <li><a href="#redactor-censor-text">Text mode</a></li>
+            <li><a href="#redactor-formatted">Formatted text (Word, e-mail)</a></li>
             <li><a href="#redactor-restore-text">Restore a redacted Text</a></li>
             <li><a href="#redactor-censor-csv">CSV mode</a></li>
             <li><a href="#redactor-restore-csv">Restoring a CSV file</a></li>
@@ -44,7 +45,7 @@
         <h2 id="redactor-censor-text">TEXT MODE</h2>
         <h3>Redacting a text</h3>
 
-        <p>Use this to remove PII from a block of plain text.</p>
+        <p>Use this to remove PII from a block of text: plain text, or formatted text copied from Word or an e-mail client.</p>
         <ol>
             <li>Make sure the <strong>Text</strong> button is selected at the top of the Redactor section. It is selected by default.
                 <img src="../assets/images/screenshots/Screenshot 01.png" alt="Text mode button selected" class="screenshot">
@@ -64,6 +65,15 @@
 
         <img src="../assets/images/screenshots/Screenshot 3.png" alt="Example of redacted text with placeholders" class="screenshot">
 
+        <h3 id="redactor-formatted">Formatted text (Word, e-mail)</h3>
+        <p>Text copied from Word or from an e-mail client (Outlook, Gmail, Thunderbird) keeps its formatting: when you paste it, the input box shows it with bold, italics, underlining, headings, lists, tables, colours and alignment, and the redacted text keeps them. Plain text, and Word text made only of plain paragraphs, stay in the usual box.</p>
+        <ul>
+            <li>Images, hidden text, Word comments and deleted revisions, styles and link addresses are removed: they can carry personal data that the patterns do not see. A link keeps its text but loses its address, because Outlook Safe Links and tracking links carry the recipient's address.</li>
+            <li>A value split by the formatting, such as an e-mail address half in bold, is still found and replaced by one placeholder.</li>
+            <li><strong>Copy to Clipboard</strong> copies a formatted version, for Word and e-mail, and a plain-text version, for fields that take plain text only: each program takes the one it supports.</li>
+            <li><strong>Remove formatting</strong>, next to <strong>Redact</strong>, turns the input back into plain text.</li>
+        </ul>
+
         <h2 id="redactor-restore-text">RESTORE — TEXT MODE</h2>
         <h3>Restore a redacted Text</h3>
 
@@ -76,7 +86,7 @@
             <li>Paste it into the <em>Restore</em> box.
                 <img src="../assets/images/screenshots/Screenshot 4.png" alt="Restore input box with placeholders" class="screenshot">
             </li>
-            <li>Click <strong>Restore</strong>. Every placeholder is replaced with its original value.</li>
+            <li>Click <strong>Restore</strong>. Every placeholder is replaced with its original value. A formatted answer keeps its formatting, also where the formatting splits a placeholder (<code>[<strong>EMAIL_1</strong>]</code>); placeholders in link addresses are restored, and only http, https and mailto links are kept.</li>
             <li>Click <strong>Copy to Clipboard</strong> to copy the restored text.
                 <img src="../assets/images/screenshots/Screenshot 5.png" alt="Restored text output" class="screenshot">
             </li>
@@ -192,7 +202,7 @@
 </main>
 
 <footer>
-    <p>Exploratores 3.14.0 <a href="./license.html">License</a></p>
+    <p>Exploratores 3.15.0 <a href="./license.html">License</a></p>
 </footer>
 
 <script src="../assets/menu/navigation.js"></script>

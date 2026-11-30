@@ -20,6 +20,35 @@
             box-sizing: border-box;
             margin-bottom: 0.75rem;
         }
+        .redactor-rich {
+            width: 100%;
+            min-height: 140px;
+            max-height: 480px;
+            overflow: auto;
+            padding: 0.6rem;
+            font-size: 0.95rem;
+            border: 1px solid #ccc;
+            border-radius: 3px;
+            box-sizing: border-box;
+            margin-bottom: 0.75rem;
+            background-color: #fff;
+        }
+        .redactor-rich.is-output {
+            background-color: #f4f4f8;
+        }
+        .redactor-rich table {
+            border-collapse: collapse;
+            margin: 0.4rem 0;
+        }
+        .redactor-rich td,
+        .redactor-rich th {
+            border: 1px solid #bbb;
+            padding: 0.2rem 0.5rem;
+            vertical-align: top;
+        }
+        .redactor-rich p {
+            margin: 0 0 0.5rem;
+        }
         .redactor-textarea[readonly] {
             background-color: #f4f4f8;
             color: #333;
@@ -160,13 +189,16 @@
             <!-- Text panel -->
             <div id="panel-text">
                 <label style="display:block; font-weight:600; margin-bottom:0.4rem;">Input text</label>
-                <textarea id="input-text" class="redactor-textarea" placeholder="Paste text containing PII here&#8230;"></textarea>
+                <textarea id="input-text" class="redactor-textarea" placeholder="Paste text containing PII here&#8230; Formatted text from Word or an e-mail keeps its formatting."></textarea>
+                <div id="input-text-rich" class="redactor-rich" contenteditable="true" spellcheck="false" style="display:none;"></div>
                 <div class="redactor-row">
                     <button id="btn-censor-text" class="button text-active">Redact</button>
+                    <button id="btn-plain-text" class="button" style="display:none;">Remove formatting</button>
                 </div>
                 <div id="output-text-wrap" style="display:none;">
                     <label style="display:block; font-weight:600; margin-bottom:0.4rem;">Redacted text</label>
                     <textarea id="output-text" class="redactor-textarea" readonly></textarea>
+                    <div id="output-text-rich" class="redactor-rich is-output" style="display:none;"></div>
                     <div class="redactor-row">
                         <button id="btn-copy-text" class="button">Copy to Clipboard</button>
                     </div>
@@ -189,7 +221,7 @@
                     </div>
                 </div>
             </div>
-            <div class="note" style="margin-top:0.5rem;"><strong>NOTE:</strong> Remove PII from text or CSV before submitting to AI models.</div>
+            <div class="note" style="margin-top:0.5rem;"><strong>NOTE:</strong> Remove PII from text or CSV before submitting to AI models. Formatted text pasted from Word or an e-mail client (bold, italics, headings, lists, tables, colours) keeps its formatting; images, hidden text, comments and link addresses are removed. <em>Copy to Clipboard</em> then copies both the formatted and the plain version; <em>Remove formatting</em> turns the input back into plain text.</div>
         </div>
     </section>
 
@@ -206,13 +238,16 @@
             <!-- Text panel -->
             <div id="restore-panel-text">
                 <label style="display:block; font-weight:600; margin-bottom:0.4rem;">Paste AI report (containing placeholders)</label>
-                <textarea id="input-restore" class="redactor-textarea" placeholder="Paste the AI-generated report here. All [TYPE_N] placeholders will be replaced with the original values from the current session."></textarea>
+                <textarea id="input-restore" class="redactor-textarea" placeholder="Paste the AI-generated report here. All [TYPE_N] placeholders will be replaced with the original values from the current session. Formatted text keeps its formatting."></textarea>
+                <div id="input-restore-rich" class="redactor-rich" contenteditable="true" spellcheck="false" style="display:none;"></div>
                 <div class="redactor-row">
                     <button id="btn-restore" class="button text-active">Restore</button>
+                    <button id="btn-plain-restore" class="button" style="display:none;">Remove formatting</button>
                 </div>
                 <div id="output-restore-wrap" style="display:none;">
                     <label style="display:block; font-weight:600; margin-bottom:0.4rem;">Restored text</label>
                     <textarea id="output-restore" class="redactor-textarea" readonly></textarea>
+                    <div id="output-restore-rich" class="redactor-rich is-output" style="display:none;"></div>
                     <div class="redactor-row">
                         <button id="btn-copy-restore" class="button">Copy to Clipboard</button>
                     </div>
@@ -381,7 +416,7 @@
 </main>
 
 <footer>
-    <p>Exploratores 3.14.0 <a href="./license.html">License</a></p>
+    <p>Exploratores 3.15.0 <a href="./license.html">License</a></p>
 </footer>
 
 <script src="../assets/menu/navigation.js"></script>

@@ -276,6 +276,183 @@ test('map values: one type, one per line, by index', () => {
   eq(run("originalValuesOfType('IBAN')"), '');
 });
 
+// --- formatted text (Word, e-mail) ---
+// Node has no DOMParser: the tree builder reads any object with nodeType, nodeName,
+// nodeValue, childNodes and getAttribute, so the inputs are built by hand.
+
+run(`
+  function T(s) { return { nodeType: 3, nodeValue: s, childNodes: [] }; }
+  function C(s) { return { nodeType: 8, nodeValue: s, childNodes: [] }; }
+  function E(tag, attrs, ...kids) {
+    attrs = attrs || {};
+    return { nodeType: 1, nodeName: tag.toUpperCase(), childNodes: kids.map(k => typeof k === 'string' ? T(k) : k),
+      getAttribute: n => (n in attrs ? attrs[n] : null) };
+  }
+  function wrapRoot(root) { return { childNodes: [root] }; }
+  function html(root, mode) { return serializeTree(rebuildTree(wrapRoot(root), mode || 'censor')); }
+  function redactHtml(root) { const t = rebuildTree(wrapRoot(root), 'censor'); const r = censorTree(t); return { html: serializeTree(r.tree), text: r.text, clean: r.clean }; }
+  function restoreHtml(root) { const t = rebuildTree(wrapRoot(root), 'restore'); const r = restoreTree(t); return { html: serializeTree(r.tree), text: r.text }; }
+`);
+const segs = (arr, fixed) => JSON.parse(run('JSON.stringify(censorSegments(' + JSON.stringify(arr) + (fixed ? ',' + JSON.stringify(fixed) : '') + '))'));
+const rsegs = arr => JSON.parse(run('JSON.stringify(restoreSegments(' + JSON.stringify(arr) + '))'));
+const R = code => JSON.parse(run('JSON.stringify(' + code + ')'));
+
+test('segments: same result as censorText on the joined text, for every split', () => {
+  const text = 'Mail mario.rossi@example.com, IBAN IT60 X054 2811 1010 0000 0123 456, tel +39 335 123 4567 ok';
+  reset();
+  const expected = censor(text);
+  for (const cuts of [[5], [9, 14, 20], [30, 31, 40, 41, 52], [3, 17, 33, 60, 75, 88]]) {
+    reset();
+    const parts = [];
+    let prev = 0;
+    for (const c of cuts) { parts.push(text.slice(prev, c)); prev = c; }
+    parts.push(text.slice(prev));
+    eq(segs(parts).join(''), expected, 'cuts ' + cuts.join(','));
+  }
+});
+test('segments: email split across bold and plain', () => {
+  const out = segs(['john', '@example.com is here']);
+  eq(out[0], '', 'placeholder goes to the piece holding most of the value');
+  eq(out[1], '[EMAIL_1] is here');
+});
+test('segments: IBAN split across four Word runs', () => {
+  const out = segs(['IBAN IT60 X0', '54 2811 10', '10 0000 01', '23 456 end']);
+  eq(out.join(''), 'IBAN [IBAN_1] end');
+  eq(out[1], '[IBAN_1]');
+});
+test('segments: same value twice gets the same placeholder, numbered in reading order', () => {
+  eq(segs(['a@x.it ', 'b@x.it ', 'a@x.it']).join(''), '[EMAIL_1] [EMAIL_2] [EMAIL_1]');
+});
+test('segments: overlap union across pieces', () => {
+  reset();
+  const expected = censor('€ 50 335 123 4567 fine');
+  reset();
+  eq(segs(['€ 50 3', '35 123 45', '67 fine']).join(''), expected);
+});
+test('segments: fixed separators are never changed', () => {
+  const out = segs(['tel', '\t', '+39 335 123 4567'], [false, true, false]);
+  eq(out[1], '\t');
+  eq(out[2], '[PHONE_IT_MOBILE_1]');
+});
+test('restore segments: placeholder split by formatting', () => {
+  setMap({ '[EMAIL_1]': 'a@x.it' });
+  eq(rsegs(['[', 'EMAIL_1', ']']).join(''), 'a@x.it');
+  eq(rsegs(['see [EMAIL', '_1] now']).join(''), 'see a@x.it now');
+  eq(rsegs(['EMAIL_1']).join(''), 'a@x.it');
+  eq(rsegs(['[EMAIL_12]']).join(''), '[EMAIL_12]', 'unknown index kept');
+});
+test('restore segments: round trip gives the original text back', () => {
+  const parts = ['Scrivi a mario', '.rossi@example.com o chiama ', '+39 335 ', '123 4567.'];
+  const red = segs(parts);
+  eq(rsegs(red).join(''), parts.join(''));
+});
+test('restoreText unchanged after the refactor', () => {
+  setMap({ '[CF_1]': 'RSSMRA85M01H501Q' });
+  eq(restore('**[CF_1]** e CF_1 e [ CF_1 ] e CF_12'), '**RSSMRA85M01H501Q** e RSSMRA85M01H501Q e RSSMRA85M01H501Q e CF_12');
+});
+test('tree: dangerous and hidden content dropped', () => {
+  const h = run(`html(E('body', null,
+    E('style', null, 'p{color:red}'), E('script', null, 'alert(1)'), C('[if gte mso 9]><xml>x</xml><![endif]'),
+    E('p', { class: 'MsoNormal', title: 'secret', 'data-x': '1', onclick: 'x()' }, E('b', null, 'Bold'), ' ',
+      E('img', { src: 'data:image/png;base64,AAA', alt: 'mario@x.it' }), E('o:p', null, ' ')),
+    E('p', { style: 'display:none' }, 'hidden a@x.it'),
+    E('span', { style: 'mso-hide:all' }, 'msohidden'),
+    E('p', { hidden: '' }, 'h2')))`);
+  eq(h, '<p><strong>Bold</strong> </p>');
+});
+test('tree: Word comments and deleted text dropped, inserted text kept', () => {
+  const h = run(`html(E('div', null, E('p', null, 'Testo ', E('ins', null, 'nuovo'), E('del', null, 'vecchio'),
+    E('span', { class: 'MsoCommentReference' }, 'MR')), E('div', { style: 'mso-element:comment-list' }, 'Mario Rossi: nota')))`);
+  eq(h, '<div><p>Testo nuovo</p></div>');
+});
+test('tree: links lose their address when redacting', () => {
+  const r = R(`redactHtml(E('p', null, 'Write ', E('a', { href: 'mailto:mario@x.it' }, 'here'), ' or ',
+    E('a', { href: 'https://eur01.safelinks.protection.outlook.com/?url=x&data=mario%40x.it' }, 'link')))`);
+  eq(r.html, '<p>Write here or link</p>');
+  eq(r.html.includes('mario'), false);
+});
+test('tree: email split across bold redacted, formatting kept', () => {
+  const r = R(`redactHtml(E('p', null, 'Mail: ', E('b', null, 'mario'), '.rossi@example.com', E('i', null, ' thanks')))`);
+  eq(r.html, '<p>Mail: [EMAIL_1]<em> thanks</em></p>');
+  eq(r.clean, true);
+  eq(mapped('[EMAIL_1]'), 'mario.rossi@example.com');
+});
+test('tree: table cells do not merge, plain text has tabs', () => {
+  const r = R(`redactHtml(E('table', null, E('tbody', null, '\\n ',
+    E('tr', null, E('td', null, 'Nome'), E('td', null, 'Tel')),
+    E('tr', null, E('td', { colspan: '2', style: 'background:#ff0' }, '+39 335 123 4567')))))`);
+  eq(r.html, '<table><tbody><tr><td>Nome</td><td>Tel</td></tr><tr><td colspan="2" style="background-color:#ff0">[PHONE_IT_MOBILE_1]</td></tr></tbody></table>');
+  eq(r.text, 'Nome\tTel\n[PHONE_IT_MOBILE_1]');
+});
+test('tree: paragraphs inside table cells stay on the row', () => {
+  const r = R(`redactHtml(E('table', null, E('tr', null, E('td', null, E('p', null, 'Telefono')), E('td', null, E('p', null, 'uno'), E('p', null, 'due')))))`);
+  eq(r.text, 'Telefono\tuno\ndue');
+});
+test('tree: Word hand-made list bullet (mso-list:Ignore) dropped', () => {
+  eq(run(`html(E('p', { class: 'MsoListParagraph', style: 'mso-list:l0 level1 lfo1' }, E('span', { style: 'mso-list:Ignore' }, '·', E('span', null, '\\u00A0\\u00A0 ')), 'Primo punto'))`),
+    '<p>Primo punto</p>');
+});
+test('tree: lists become markers in the plain text', () => {
+  const r = R(`redactHtml(E('div', null, E('ul', null, E('li', null, 'uno'), E('li', null, 'due')), E('ol', { start: '3' }, E('li', null, 'tre'))))`);
+  eq(r.text, '- uno\n- due\n3. tre');
+  eq(r.html, '<div><ul><li>uno</li><li>due</li></ul><ol start="3"><li>tre</li></ol></div>');
+});
+test('tree: Google Docs normal-weight <b> wrapper is not bold', () => {
+  eq(run(`html(E('b', { style: 'font-weight:normal', id: 'docs-internal-guid-1' }, E('span', { style: 'font-weight:700' }, 'Bold'), ' plain'))`),
+    '<strong>Bold</strong> plain');
+});
+test('tree: zero-width characters inside an email removed', () => {
+  const r = R(`redactHtml(E('p', null, 'mario\\u200B.rossi@exa\\u00ADmple.com'))`);
+  eq(r.html, '<p>[EMAIL_1]</p>');
+});
+test('tree: non-breaking spaces count as spaces for the patterns', () => {
+  const r = R(`redactHtml(E('p', null, 'Tel +39\\u00A0335\\u00A0123\\u00A04567'))`);
+  eq(r.html, '<p>Tel [PHONE_IT_MOBILE_1]</p>');
+});
+test('tree: text escaped in the output', () => {
+  eq(run(`html(E('p', null, '<script>alert(1)</script> & "q"'))`), '<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;q&quot;</p>');
+});
+test('tree: plain Word paragraphs are not formatting', () => {
+  eq(run(`treeHasFormatting(rebuildTree(E('body', null, E('p', { class: 'MsoNormal' }, 'uno'), E('p', null, 'due')), 'censor'))`), false);
+  eq(run(`treeHasFormatting(rebuildTree(E('body', null, E('p', null, 'uno ', E('b', null, 'due'))), 'censor'))`), true);
+});
+test('sanitizeStyle: keeps colour and alignment, drops the rest', () => {
+  eq(run(`sanitizeStyle('color:#C00000;mso-bidi-font-weight:bold;font-family:Calibri;text-align:center').css`), 'color:#c00000;text-align:center');
+  eq(run(`sanitizeStyle('background:url(http://evil/x.png)').css`), '');
+  eq(run(`sanitizeStyle('color:expression(alert(1))').css`), '');
+  eq(run(`sanitizeStyle('color:windowtext;background:white').css`), '');
+  eq(run(`sanitizeStyle('font-weight:bold').bold`), true);
+  eq(run(`sanitizeStyle('font-size:0pt').hidden`), true);
+});
+test('safeHref: only http(s) and mailto', () => {
+  eq(run(`safeHref('https://example.com')`), 'https://example.com');
+  eq(run(`safeHref('MAILTO:a@x.it')`), 'MAILTO:a@x.it');
+  eq(run(`safeHref('javascript:alert(1)')`), '');
+  eq(run(`safeHref(' java\\nscript:alert(1)')`), '');
+  eq(run(`safeHref('data:text/html,x')`), '');
+  eq(run(`safeHref('file:///c:/x')`), '');
+});
+test('restore tree: placeholder wrapped or split by formatting, link restored', () => {
+  setMap({ '[EMAIL_1]': 'mario@x.it', '[URL_1]': 'https://rossi.it/a' });
+  const r = R(`restoreHtml(E('div', null, E('p', null, 'Contatto: [', E('strong', null, 'EMAIL_1'), ']'),
+    E('p', null, E('a', { href: 'mailto:%5BEMAIL_1%5D' }, 'scrivi'), ' e ', E('a', { href: '[URL_1]' }, 'sito'), ' e ',
+      E('a', { href: 'javascript:alert(1)' }, 'no'))))`);
+  eq(r.html, '<div><p>Contatto: <strong>mario@x.it</strong></p><p><a href="mailto:mario@x.it">scrivi</a> e <a href="https://rossi.it/a">sito</a> e <a>no</a></p></div>');
+});
+test('restore tree: placeholder inside a link address is restored', () => {
+  setMap({ '[URL_1]': 'https://rossi.it/a' });
+  const r = R(`restoreHtml(E('p', null, E('a', { href: 'https://x.it/?q=[URL_1]' }, 'l')))`);
+  eq(r.html, '<p><a href="https://x.it/?q=https://rossi.it/a">l</a></p>');
+});
+test('censorTree: nothing left for the patterns in the output', () => {
+  const r = R(`redactHtml(E('div', null, E('h1', null, 'Mario ', E('span', { style: 'color:red' }, 'RSSMRA85M01H501Q')),
+    E('p', null, 'IBAN ', E('b', null, 'IT60 X054'), ' 2811 1010 0000 0123 456'),
+    E('table', null, E('tr', null, E('td', null, '4111 1111'), E('td', null, ' 1111 1111')))))`);
+  eq(r.clean, true);
+  eq(run('findAllMatches(' + JSON.stringify(r.text) + ').length'), 0);
+  eq(/RSSMRA|IT60|X054/.test(r.html), false, 'html clean');
+});
+
 if (failures.length) {
   console.error(failures.join('\n'));
   console.error(`\n${passed} passed, ${failures.length} failed`);

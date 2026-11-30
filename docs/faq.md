@@ -307,6 +307,8 @@ The Redactor (accessible under the **Tools** menu) is a browser-side PII removal
 
 All processing runs locally in your browser. No data is transmitted to any server.
 
+Formatted text pasted from Word or an e-mail client (Outlook, Gmail, Thunderbird) keeps its formatting: bold, italics, underlining, headings, lists, tables, colours and alignment. Images, hidden text, Word comments and deleted revisions, styles and link addresses are removed, because they can carry personal data that the patterns do not see. *Copy to Clipboard* then copies both a formatted and a plain-text version, and *Remove formatting* turns the input back into plain text. Restore works the same way on a formatted AI answer.
+
 Detected categories out of the box:
 
 *   **EMAIL**: standard email addresses.
@@ -334,7 +336,7 @@ Dates are not redacted. When two patterns overlap, the leftmost match wins, then
 
 ### What is the Redact → LLM → Restore workflow?
 
-1.  Paste your text into the **Redactor** section (or upload a CSV) and click **Redact**.
+1.  Paste your text into the **Redactor** section (or upload a CSV) and click **Redact**. Formatted text from Word or an e-mail keeps its formatting.
 2.  Copy the redacted output and submit it to your AI model.
 3.  Once the AI returns its report (which will contain the placeholders), paste it into the **Restore** section and click **Restore**. All original values are reinserted automatically, also where the AI rewrote a placeholder without brackets (`CF_1`), with spaces inside them (`[ CF_1 ]`) or in bold (the bold is kept). A placeholder number that is not in the map, such as `[CF_12]`, is left as it is.
 4.  If you need to continue a session later (e.g., the report arrives the next day), click **Copy Map (JSON)** to export the redaction map, save it externally, then re-import it via the **Import Map** panel before using Restore.
