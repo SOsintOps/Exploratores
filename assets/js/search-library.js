@@ -260,7 +260,7 @@ const SearchLibrary = {
     "legal-fr-amf": { "urlTemplate": "https://www.amf-france.org/fr/recherche", "no_input": true, "validator": "getAndValidateSearchTerm" },
     "legal-eu-eurlex": { "urlTemplate": "https://eur-lex.europa.eu/search.html?scope=EURLEX&text={q}&lang=en&type=quick", "validator": "getAndValidateSearchTerm" },
     "legal-eu-curia": { "urlTemplate": "https://curia.europa.eu/juris/liste.jsf?num={case}&language=en", "validator": "getAndValidateCuriaCase" },
-    "legal-eu-tmview": { "urlTemplate": "https://www.tmdn.org/tmview/#/tmview/results?page=1&pageSize=30&criteria=C&basicSearch={q}", "validator": "getAndValidateSearchTerm" },
+    "legal-eu-tmview": { "urlTemplate": "https://www.tmdn.org/tmview/#/tmview/results?page=1&pageSize=30&criteria=C&basicSearch={q}", "disabled": "2026-12-14", "validator": "getAndValidateSearchTerm" },
     "legal-eu-vies": { "urlTemplate": "https://ec.europa.eu/taxation_customs/vies/rest-api/ms/{vat_country}/vat/{vat_number}", "validator": "getAndValidateEuVat" },
 
     // --- Voci per phoneus.html ---

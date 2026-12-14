@@ -1,8 +1,8 @@
 {
   "version": "3.15.1",
-  "updated_at": "2026-11-30T16:00:09Z",
+  "updated_at": "2026-12-14T04:24:19Z",
   "entries": 930,
-  "disabled": 0,
-  "sha256": "ecc7727f758624869c17be0c63fbbc00cefbb942c38eaf829513a98fac4376f3",
+  "disabled": 1,
+  "sha256": "252d85d3fa1a7dc58dcd90063a28744d5962ea30cb6652db428384c2fea48bdb",
   "data_url": "https://raw.githubusercontent.com/SOsintOps/Exploratores/v3/assets/data/search-library.json"
 }
