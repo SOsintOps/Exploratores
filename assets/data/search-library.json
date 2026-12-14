@@ -1016,6 +1016,7 @@
  },
  "legal-eu-tmview": {
   "urlTemplate": "https://www.tmdn.org/tmview/#/tmview/results?page=1&pageSize=30&criteria=C&basicSearch={q}",
+  "disabled": "2026-12-14",
   "validator": "getAndValidateSearchTerm"
  },
  "legal-eu-vies": {
