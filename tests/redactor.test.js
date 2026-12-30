@@ -143,6 +143,22 @@ test('DOCID: a bare fraction is not an act reference', () => eq(censor('art. 123
 test('TARGA', () => eq(censor('auto AB 123 CD e EF-456-GH'), 'auto [TARGA_1] e [TARGA_2]'));
 test('TARGA: lowercase English text is ignored', () => eq(censor('go to 100 km'), 'go to 100 km'));
 
+// --- Nano (XNO) addresses ---
+const XNO = 'nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3';
+test('CRYPTO_XNO: nano_ address redacted', () => eq(censor('Send to ' + XNO + ' today'), 'Send to [CRYPTO_XNO_1] today'));
+test('CRYPTO_XNO: legacy xrb_ address redacted', () => eq(censor('old ' + XNO.replace('nano_', 'xrb_')), 'old [CRYPTO_XNO_1]'));
+test('CRYPTO_XNO: address at the end of a sentence', () => eq(censor('Pay ' + XNO + '.'), 'Pay [CRYPTO_XNO_1].'));
+test('CRYPTO_XNO: address inside a URL is not left in clear', () => {
+  const out = censor('see https://example.org/account/' + XNO);
+  eq(clear(out).includes(XNO.slice(5)), false);
+});
+test('CRYPTO_XNO: wrong length or alphabet left alone', () => {
+  const short = 'nano_' + XNO.slice(5, -1);
+  eq(censor('id ' + short), 'id ' + short);
+  const badAlphabet = 'nano_3' + 'l'.repeat(59);
+  eq(censor('id ' + badAlphabet), 'id ' + badAlphabet);
+});
+
 // --- overlaps between new and earlier types: nothing redacted before is left in clear ---
 
 test('overlap: amount before a mobile', () => eq(censor('Rossi Mario € 1.200 333 123 4567'), 'Rossi Mario [AMOUNT_1] [PHONE_IT_MOBILE_1]'));

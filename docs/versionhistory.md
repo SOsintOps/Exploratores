@@ -4,6 +4,13 @@ Changelog of all releases and improvements to the Exploratores OSINT Toolkit.
 
 ---
 
+## 3.16.0 — 2026
+
+- **New:** Redactor: Nano (XNO) cryptocurrency addresses are redacted as `CRYPTO_XNO`: `nano_` or the legacy `xrb_` prefix followed by 60 characters of Nano's base32 alphabet. They were left in clear before, since none of the other crypto patterns can match them. Matching is structural, like the other cryptocurrencies.
+- **Tests:** `tests/redactor.test.js`: both prefixes, an address inside a sentence and a URL, and lookalikes with the wrong length or alphabet left alone.
+
+---
+
 ## 3.15.1 — 2026
 
 - **Fixed:** Redactor, formatted text: a value could stay in clear when the formatting changed how its text was read. Spaces are now collapsed across formatting runs as the browser shows them (`<b>4111 </b> <b>1111…</b>`), and non-breaking and typographic spaces, alone or next to an ordinary space, are read as one space; a paragraph, list or nested table inside a table cell no longer runs into the text that follows it; an inline element or a link shown as a block keeps its own line; bidirectional marks and other invisible characters (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069) are removed before matching.
