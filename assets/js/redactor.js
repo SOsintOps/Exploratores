@@ -304,6 +304,13 @@
       color: '#839192'
     },
     {
+      type: 'CRYPTO_XNO',
+      // Nano: nano_ (or legacy xrb_) + 60 chars of Nano's own base32 alphabet,
+      // the first of which is 1 or 3.
+      regex: /\b(?:nano|xrb)_[13][13-9a-km-uw-z]{59}\b/g,
+      color: '#1a5276'
+    },
+    {
       type: 'CRYPTO_TRX',
       // Tron: base58, 34 chars starting with T.
       regex: /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/g,
